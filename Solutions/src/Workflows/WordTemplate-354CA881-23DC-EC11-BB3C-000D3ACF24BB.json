@@ -1,0 +1,531 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedcommondataserviceforapps_officetemplates"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_onedriveforbusiness": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedonedriveforbusiness_officetemplates"
+        },
+        "api": {
+          "name": "shared_onedriveforbusiness"
+        }
+      },
+      "shared_wordonlinebusiness": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedwordonlinebusiness_82937"
+        },
+        "api": {
+          "name": "shared_wordonlinebusiness"
+        }
+      },
+      "shared_office365users": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365users_officetemplates"
+        },
+        "api": {
+          "name": "shared_office365users"
+        }
+      },
+      "shared_office365": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365_officetemplates"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "OfficeTemplates 作業フォルダー (ya_officetemplates_folder)": {
+          "defaultValue": "/OfficeTemplates",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_officetemplates_folder",
+            "description": "書類を作る間だけファイルを置く、OneDrive のフォルダー"
+          }
+        },
+        "OfficeTemplates Word のひな形 (ya_officetemplates_word)": {
+          "defaultValue": "WordTemplate",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_officetemplates_word",
+            "description": "TemplateFile テーブルの Name 列の値"
+          }
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Button",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "title": "件名",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "x-ms-content-hint": "TEXT",
+                  "description": "書類の題名。メールの件名にも使う"
+                },
+                "text_1": {
+                  "title": "宛名",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "x-ms-content-hint": "TEXT",
+                  "description": "書類の宛名"
+                },
+                "text_2": {
+                  "title": "本文",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "x-ms-content-hint": "TEXT",
+                  "description": "書類の本文"
+                }
+              },
+              "required": [
+                "text",
+                "text_1",
+                "text_2"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "入力": {
+          "runAfter": {},
+          "type": "Compose",
+          "inputs": {
+            "件名": "@coalesce(triggerBody()?['text'], '')",
+            "宛名": "@coalesce(triggerBody()?['text_1'], '')",
+            "本文": "@coalesce(triggerBody()?['text_2'], '')"
+          }
+        },
+        "ひな形を探す": {
+          "runAfter": {
+            "入力": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "ListRecords",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+            },
+            "parameters": {
+              "entityName": "ya_templatefiles",
+              "$select": "ya_templatefileid,ya_name,ya_file_name",
+              "$filter": "ya_name eq '@{replace(parameters('OfficeTemplates Word のひな形 (ya_officetemplates_word)'), '''', '''''')}' and statecode eq 0 and ya_file ne null",
+              "$orderby": "modifiedon desc",
+              "$top": 1
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "ひな形が無いとき": {
+          "runAfter": {
+            "ひな形を探す": [
+              "Succeeded"
+            ]
+          },
+          "type": "If",
+          "expression": {
+            "equals": [
+              "@length(outputs('ひな形を探す')?['body/value'])",
+              0
+            ]
+          },
+          "actions": {
+            "ひな形が無いので終了する": {
+              "runAfter": {},
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "ひな形「@{parameters('OfficeTemplates Word のひな形 (ya_officetemplates_word)')}」が見つかりません。TemplateFile テーブルに、ファイルを付けて登録してください。"
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
+        "書類を作って送る": {
+          "runAfter": {
+            "ひな形が無いとき": [
+              "Succeeded"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "ひな形をダウンロードする": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetEntityFileImageFieldContent",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ya_templatefiles",
+                  "recordId": "@first(outputs('ひな形を探す')?['body/value'])?['ya_templatefileid']",
+                  "fileImageFieldName": "ya_file"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "ひな形のコピーを作る": {
+              "runAfter": {
+                "ひな形をダウンロードする": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_onedriveforbusiness",
+                  "operationId": "CreateFile",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                },
+                "parameters": {
+                  "folderPath": "@parameters('OfficeTemplates 作業フォルダー (ya_officetemplates_folder)')",
+                  "name": "WordTemplate-@{workflow()?['run']?['name']}.docx",
+                  "body": "@body('ひな形をダウンロードする')"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runtimeConfiguration": {
+                "contentTransfer": {
+                  "transferMode": "Chunked"
+                }
+              },
+              "description": "実行ごとに別の名前にして、同時に動かしても混ざらないようにする"
+            },
+            "項目を差し込む": {
+              "runAfter": {
+                "ひな形のコピーを作る": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_wordonlinebusiness",
+                  "operationId": "CreateFileItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_wordonlinebusiness"
+                },
+                "parameters": {
+                  "source": "me",
+                  "drive": "@first(split(outputs('ひな形のコピーを作る')?['body/Id'], '.'))",
+                  "file": "@last(split(outputs('ひな形のコピーを作る')?['body/Id'], '.'))",
+                  "dynamicFileSchema": {
+                    "-119458452": "@outputs('入力')?['件名']",
+                    "1203948576": "@outputs('入力')?['宛名']",
+                    "245851251": "@outputs('入力')?['本文']"
+                  }
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "description": "数字は、ひな形のコンテンツ コントロールの ID (Title、To、Message の順)"
+            },
+            "差し込んだ文書を保存する": {
+              "runAfter": {
+                "項目を差し込む": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_onedriveforbusiness",
+                  "operationId": "CreateFile",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                },
+                "parameters": {
+                  "folderPath": "@parameters('OfficeTemplates 作業フォルダー (ya_officetemplates_folder)')",
+                  "name": "Merged-@{workflow()?['run']?['name']}.docx",
+                  "body": "@body('項目を差し込む')"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runtimeConfiguration": {
+                "contentTransfer": {
+                  "transferMode": "Chunked"
+                }
+              }
+            },
+            "PDF_に変換する": {
+              "runAfter": {
+                "差し込んだ文書を保存する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_wordonlinebusiness",
+                  "operationId": "GetFilePDF",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_wordonlinebusiness"
+                },
+                "parameters": {
+                  "source": "me",
+                  "drive": "@first(split(outputs('差し込んだ文書を保存する')?['body/Id'], '.'))",
+                  "file": "@last(split(outputs('差し込んだ文書を保存する')?['body/Id'], '.'))"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "マイ_プロフィールの取得": {
+              "runAfter": {
+                "PDF_に変換する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365users",
+                  "operationId": "MyProfile_V2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365users"
+                },
+                "parameters": {},
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "自分に送信する": {
+              "runAfter": {
+                "マイ_プロフィールの取得": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@coalesce(outputs('マイ_プロフィールの取得')?['body/mail'], outputs('マイ_プロフィールの取得')?['body/userPrincipalName'])",
+                  "emailMessage/Subject": "@outputs('入力')?['件名']",
+                  "emailMessage/Body": "<p>@{replace(replace(replace(outputs('入力')?['件名'], '&', '&amp;'), '<', '&lt;'), '>', '&gt;')}</p>",
+                  "emailMessage/Attachments": [
+                    {
+                      "Name": "Print.pdf",
+                      "ContentBytes": "@body('PDF_に変換する')"
+                    }
+                  ]
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        },
+        "一時ファイルを片付ける": {
+          "runAfter": {
+            "書類を作って送る": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "一時ファイルの一覧": {
+              "runAfter": {},
+              "type": "Query",
+              "inputs": {
+                "from": [
+                  "@outputs('ひな形のコピーを作る')?['body/Id']",
+                  "@outputs('差し込んだ文書を保存する')?['body/Id']"
+                ],
+                "where": "@not(empty(item()))"
+              }
+            },
+            "一時ファイルごとに": {
+              "runAfter": {
+                "一時ファイルの一覧": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "foreach": "@body('一時ファイルの一覧')",
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              },
+              "actions": {
+                "消えるまで繰り返す": {
+                  "runAfter": {},
+                  "type": "Until",
+                  "expression": "@equals(actions('一時ファイルを削除する')?['status'], 'Succeeded')",
+                  "limit": {
+                    "count": 30,
+                    "timeout": "PT20M"
+                  },
+                  "actions": {
+                    "一時ファイルを削除する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_onedriveforbusiness",
+                          "operationId": "DeleteFile",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                        },
+                        "parameters": {
+                          "id": "@items('一時ファイルごとに')"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "none"
+                        }
+                      },
+                      "description": "Excel が使った直後は、ファイルがロックされていて失敗することがある。30 秒おきにやり直す"
+                    },
+                    "待ってからやり直す": {
+                      "runAfter": {
+                        "一時ファイルを削除する": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "type": "Wait",
+                      "inputs": {
+                        "interval": {
+                          "count": 30,
+                          "unit": "Second"
+                        }
+                      }
+                    }
+                  }
+                },
+                "消えなかったとき": {
+                  "runAfter": {
+                    "消えるまで繰り返す": [
+                      "Succeeded",
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@actions('一時ファイルを削除する')?['status']",
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "失敗として残す": {
+                      "runAfter": {},
+                      "type": "Compose",
+                      "inputs": "@int('一時ファイルを削除できませんでした')",
+                      "description": "わざと失敗させて、フローの結果に出す"
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "書類を作れなかったとき": {
+          "runAfter": {
+            "一時ファイルを片付ける": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "If",
+          "expression": {
+            "not": {
+              "equals": [
+                "@actions('書類を作って送る')?['status']",
+                "Succeeded"
+              ]
+            }
+          },
+          "actions": {
+            "失敗で終了する": {
+              "runAfter": {},
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "書類を作成または送信できませんでした。実行履歴の「書類を作って送る」で、失敗したアクションを確認してください。"
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "一時ファイルが残ったとき": {
+                "runAfter": {},
+                "type": "If",
+                "expression": {
+                  "not": {
+                    "equals": [
+                      "@actions('一時ファイルを片付ける')?['status']",
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "actions": {
+                  "残ったので失敗で終了する": {
+                    "runAfter": {},
+                    "type": "Terminate",
+                    "inputs": {
+                      "runStatus": "Failed",
+                      "runError": {
+                        "message": "書類は送信しましたが、OneDrive の作業フォルダーに一時ファイルが残りました。手動で削除してください。"
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "templateName": null
+  },
+  "schemaVersion": "1.0.0.0"
+}

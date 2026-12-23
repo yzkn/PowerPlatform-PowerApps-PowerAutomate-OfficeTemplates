@@ -1,0 +1,586 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedcommondataserviceforapps_officetemplates"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_onedriveforbusiness": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedonedriveforbusiness_officetemplates"
+        },
+        "api": {
+          "name": "shared_onedriveforbusiness"
+        }
+      },
+      "shared_excelonlinebusiness": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedexcelonlinebusiness_5ab52"
+        },
+        "api": {
+          "name": "shared_excelonlinebusiness"
+        }
+      },
+      "shared_office365users": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365users_officetemplates"
+        },
+        "api": {
+          "name": "shared_office365users"
+        }
+      },
+      "shared_office365": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365_officetemplates"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "OfficeTemplates 作業フォルダー (ya_officetemplates_folder)": {
+          "defaultValue": "/OfficeTemplates",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_officetemplates_folder",
+            "description": "書類を作る間だけファイルを置く、OneDrive のフォルダー"
+          }
+        },
+        "OfficeTemplates Excel のひな形 (ya_officetemplates_excel)": {
+          "defaultValue": "ExcelTemplate",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_officetemplates_excel",
+            "description": "TemplateFile テーブルの Name 列の値"
+          }
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Button",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "title": "件名",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "x-ms-content-hint": "TEXT",
+                  "description": "メールの件名"
+                },
+                "text_1": {
+                  "title": "明細",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "x-ms-content-hint": "TEXT",
+                  "description": "1 行に 1 件、品名,単価,数量 の形で入力する。例: りんご,100,5"
+                }
+              },
+              "required": [
+                "text",
+                "text_1"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "入力": {
+          "runAfter": {},
+          "type": "Compose",
+          "inputs": {
+            "件名": "@coalesce(triggerBody()?['text'], '')",
+            "明細": "@coalesce(triggerBody()?['text_1'], '')"
+          }
+        },
+        "明細を行に分ける": {
+          "runAfter": {
+            "入力": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@split(replace(replace(replace(outputs('入力')?['明細'], '；', ';'), decodeUriComponent('%0D'), ''), decodeUriComponent('%0A'), ';'), ';')",
+            "where": "@not(empty(trim(item())))"
+          },
+          "description": "改行かセミコロンで分ける"
+        },
+        "正しくない行を探す": {
+          "runAfter": {
+            "明細を行に分ける": [
+              "Succeeded"
+            ]
+          },
+          "type": "Query",
+          "inputs": {
+            "from": "@body('明細を行に分ける')",
+            "where": "@or(not(equals(length(split(item(), ',')), 3)), empty(trim(first(split(item(), ',')))), not(isFloat(trim(coalesce(first(skip(split(item(), ','), 1)), '')))), not(isFloat(trim(last(split(item(), ','))))))"
+          }
+        },
+        "明細が正しくないとき": {
+          "runAfter": {
+            "正しくない行を探す": [
+              "Succeeded"
+            ]
+          },
+          "type": "If",
+          "expression": {
+            "or": [
+              {
+                "equals": [
+                  "@length(body('明細を行に分ける'))",
+                  0
+                ]
+              },
+              {
+                "greater": [
+                  "@length(body('正しくない行を探す'))",
+                  0
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "明細が正しくないので終了する": {
+              "runAfter": {},
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "明細は、1 行に 1 件、「品名,単価,数量」の形で入力してください。正しくない行: @{join(body('正しくない行を探す'), ' ; ')}"
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
+        "ひな形を探す": {
+          "runAfter": {
+            "明細が正しくないとき": [
+              "Succeeded"
+            ]
+          },
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "ListRecords",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+            },
+            "parameters": {
+              "entityName": "ya_templatefiles",
+              "$select": "ya_templatefileid,ya_name,ya_file_name",
+              "$filter": "ya_name eq '@{replace(parameters('OfficeTemplates Excel のひな形 (ya_officetemplates_excel)'), '''', '''''')}' and statecode eq 0 and ya_file ne null",
+              "$orderby": "modifiedon desc",
+              "$top": 1
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        },
+        "ひな形が無いとき": {
+          "runAfter": {
+            "ひな形を探す": [
+              "Succeeded"
+            ]
+          },
+          "type": "If",
+          "expression": {
+            "equals": [
+              "@length(outputs('ひな形を探す')?['body/value'])",
+              0
+            ]
+          },
+          "actions": {
+            "ひな形が無いので終了する": {
+              "runAfter": {},
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "ひな形「@{parameters('OfficeTemplates Excel のひな形 (ya_officetemplates_excel)')}」が見つかりません。TemplateFile テーブルに、ファイルを付けて登録してください。"
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
+        "書類を作って送る": {
+          "runAfter": {
+            "ひな形が無いとき": [
+              "Succeeded"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "ひな形をダウンロードする": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetEntityFileImageFieldContent",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ya_templatefiles",
+                  "recordId": "@first(outputs('ひな形を探す')?['body/value'])?['ya_templatefileid']",
+                  "fileImageFieldName": "ya_file"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "ひな形のコピーを作る": {
+              "runAfter": {
+                "ひな形をダウンロードする": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_onedriveforbusiness",
+                  "operationId": "CreateFile",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                },
+                "parameters": {
+                  "folderPath": "@parameters('OfficeTemplates 作業フォルダー (ya_officetemplates_folder)')",
+                  "name": "ExcelTemplate-@{workflow()?['run']?['name']}.xlsx",
+                  "body": "@body('ひな形をダウンロードする')"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runtimeConfiguration": {
+                "contentTransfer": {
+                  "transferMode": "Chunked"
+                }
+              },
+              "description": "実行ごとに別の名前にして、同時に動かしても混ざらないようにする"
+            },
+            "明細ごとに": {
+              "runAfter": {
+                "ひな形のコピーを作る": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "foreach": "@body('明細を行に分ける')",
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              },
+              "actions": {
+                "表に行を追加する": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_excelonlinebusiness",
+                      "operationId": "AddRowV2",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness"
+                    },
+                    "parameters": {
+                      "source": "me",
+                      "drive": "@first(split(outputs('ひな形のコピーを作る')?['body/Id'], '.'))",
+                      "file": "@last(split(outputs('ひな形のコピーを作る')?['body/Id'], '.'))",
+                      "table": "Details",
+                      "item": {
+                        "Name": "@trim(first(split(items('明細ごとに'), ',')))",
+                        "UnitPrice": "@float(trim(first(skip(split(items('明細ごとに'), ','), 1))))",
+                        "Amount": "@float(trim(last(split(items('明細ごとに'), ','))))",
+                        "Price": "@mul(float(trim(first(skip(split(items('明細ごとに'), ','), 1)))), float(trim(last(split(items('明細ごとに'), ',')))))"
+                      }
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              }
+            },
+            "保存されるのを待つ": {
+              "runAfter": {
+                "明細ごとに": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Wait",
+              "inputs": {
+                "interval": {
+                  "count": 30,
+                  "unit": "Second"
+                }
+              },
+              "description": "Excel が追加した行は、少し遅れてファイルに保存される"
+            },
+            "PDF_に変換する": {
+              "runAfter": {
+                "保存されるのを待つ": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_onedriveforbusiness",
+                  "operationId": "ConvertFile",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                },
+                "parameters": {
+                  "id": "@outputs('ひな形のコピーを作る')?['body/Id']",
+                  "type": "PDF"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "マイ_プロフィールの取得": {
+              "runAfter": {
+                "PDF_に変換する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365users",
+                  "operationId": "MyProfile_V2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365users"
+                },
+                "parameters": {},
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "自分に送信する": {
+              "runAfter": {
+                "マイ_プロフィールの取得": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@coalesce(outputs('マイ_プロフィールの取得')?['body/mail'], outputs('マイ_プロフィールの取得')?['body/userPrincipalName'])",
+                  "emailMessage/Subject": "@outputs('入力')?['件名']",
+                  "emailMessage/Body": "<p>@{replace(replace(replace(outputs('入力')?['件名'], '&', '&amp;'), '<', '&lt;'), '>', '&gt;')}</p>",
+                  "emailMessage/Attachments": [
+                    {
+                      "Name": "Print.pdf",
+                      "ContentBytes": "@body('PDF_に変換する')"
+                    }
+                  ]
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        },
+        "一時ファイルを片付ける": {
+          "runAfter": {
+            "書類を作って送る": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "一時ファイルの一覧": {
+              "runAfter": {},
+              "type": "Query",
+              "inputs": {
+                "from": [
+                  "@outputs('ひな形のコピーを作る')?['body/Id']"
+                ],
+                "where": "@not(empty(item()))"
+              }
+            },
+            "一時ファイルごとに": {
+              "runAfter": {
+                "一時ファイルの一覧": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Foreach",
+              "foreach": "@body('一時ファイルの一覧')",
+              "runtimeConfiguration": {
+                "concurrency": {
+                  "repetitions": 1
+                }
+              },
+              "actions": {
+                "消えるまで繰り返す": {
+                  "runAfter": {},
+                  "type": "Until",
+                  "expression": "@equals(actions('一時ファイルを削除する')?['status'], 'Succeeded')",
+                  "limit": {
+                    "count": 30,
+                    "timeout": "PT20M"
+                  },
+                  "actions": {
+                    "一時ファイルを削除する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_onedriveforbusiness",
+                          "operationId": "DeleteFile",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness"
+                        },
+                        "parameters": {
+                          "id": "@items('一時ファイルごとに')"
+                        },
+                        "authentication": "@parameters('$authentication')",
+                        "retryPolicy": {
+                          "type": "none"
+                        }
+                      },
+                      "description": "Excel が使った直後は、ファイルがロックされていて失敗することがある。30 秒おきにやり直す"
+                    },
+                    "待ってからやり直す": {
+                      "runAfter": {
+                        "一時ファイルを削除する": [
+                          "Failed",
+                          "TimedOut"
+                        ]
+                      },
+                      "type": "Wait",
+                      "inputs": {
+                        "interval": {
+                          "count": 30,
+                          "unit": "Second"
+                        }
+                      }
+                    }
+                  }
+                },
+                "消えなかったとき": {
+                  "runAfter": {
+                    "消えるまで繰り返す": [
+                      "Succeeded",
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@actions('一時ファイルを削除する')?['status']",
+                        "Succeeded"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "失敗として残す": {
+                      "runAfter": {},
+                      "type": "Compose",
+                      "inputs": "@int('一時ファイルを削除できませんでした')",
+                      "description": "わざと失敗させて、フローの結果に出す"
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "書類を作れなかったとき": {
+          "runAfter": {
+            "一時ファイルを片付ける": [
+              "Succeeded",
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "If",
+          "expression": {
+            "not": {
+              "equals": [
+                "@actions('書類を作って送る')?['status']",
+                "Succeeded"
+              ]
+            }
+          },
+          "actions": {
+            "失敗で終了する": {
+              "runAfter": {},
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "書類を作成または送信できませんでした。実行履歴の「書類を作って送る」で、失敗したアクションを確認してください。"
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "一時ファイルが残ったとき": {
+                "runAfter": {},
+                "type": "If",
+                "expression": {
+                  "not": {
+                    "equals": [
+                      "@actions('一時ファイルを片付ける')?['status']",
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "actions": {
+                  "残ったので失敗で終了する": {
+                    "runAfter": {},
+                    "type": "Terminate",
+                    "inputs": {
+                      "runStatus": "Failed",
+                      "runError": {
+                        "message": "書類は送信しましたが、OneDrive の作業フォルダーに一時ファイルが残りました。手動で削除してください。"
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "templateName": null
+  },
+  "schemaVersion": "1.0.0.0"
+}
